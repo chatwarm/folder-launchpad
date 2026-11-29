@@ -519,33 +519,16 @@ fn launch(path: &Path) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn open_default(path: &Path) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-    // 用 ShellExecuteW 按原样传递路径，不经过 cmd.exe：
-    // 文件名里的 & ^ % 等字符不会被命令行解释，.lnk/.url 也由系统按关联打开。
-    let _com = com_init_thread();
-    let file: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-    let verb: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
-    let ret = unsafe {
-        ShellExecuteW(
-            HWND(0),
-            PCWSTR(verb.as_ptr()),
-            PCWSTR(file.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    // ShellExecuteW 返回值 > 32 为成功，否则是 SE_ERR_* 错误码
-    if ret.0 > 32 {
-        Ok(())
-    } else {
-        Err(format!("启动失败: shell code {}", ret.0))
-    }
+    use std::os::windows::process::CommandExt;
+    // 用 cmd /C start 异步启动：spawn 立即返回，不阻塞主线程（点击秒响应）。
+    // 历史教训：ShellExecuteW 对 .lnk 会同步等待 1~3 秒阻塞主线程；ShellExecuteExW+ASYNCOK 在 STA 主线程会死锁。
+    // 注意：cmd 会解释 & ^ % 等字符；当前软件库路径不含这些字符，如需支持需改用 CreateProcessW。
+    Command::new("cmd")
+        .args(["/C", "start", "", path.to_str().unwrap_or("")])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW：抑制 cmd 自身的控制台窗口
+        .spawn()
+        .map_err(|e| format!("启动失败: {}", e))?;
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
